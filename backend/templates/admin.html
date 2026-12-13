@@ -338,7 +338,10 @@
               ${p.stock_quantity <= p.low_stock_threshold ? '<span class="badge badge-danger">Faible</span>' : ''}
             </td>
             <td>
-              <button class="btn save-stock-button" data-product-id="${Number(p.id)}" style="padding:6px 12px;">Mettre à jour</button>
+              <div class="product-actions">
+                <button class="btn save-stock-button" data-product-id="${Number(p.id)}">Mettre à jour</button>
+                <button class="btn delete-product-button" data-product-id="${Number(p.id)}">Supprimer</button>
+              </div>
             </td>
           </tr>
         `).join('');
@@ -350,11 +353,35 @@
     }
 
     document.getElementById('products-tbody').addEventListener('click', (event) => {
-      const button = event.target.closest('.save-stock-button');
+      const button = event.target.closest('.save-stock-button, .delete-product-button');
       if (!button) return;
       const product = products.find(item => Number(item.id) === Number(button.dataset.productId));
-      if (product) saveStock(product);
+      if (!product) return;
+      if (button.matches('.delete-product-button')) deleteProduct(product);
+      else saveStock(product);
     });
+
+    async function deleteProduct(product) {
+      if (!window.confirm('Voulez-vous vraiment supprimer ce produit ?')) return;
+      try {
+        const res = await fetch(`/api/products/${product.id}`, {
+          method: 'DELETE',
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (handleAuthFailure(res)) return;
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setAdminMessage(data.error || data.message || 'Impossible de supprimer le produit.', 'error');
+          return;
+        }
+        const [productsLoaded, dashboardLoaded] = await Promise.all([loadProducts(), loadDashboard()]);
+        if (productsLoaded && dashboardLoaded) {
+          showAccountToast(data.message || 'Produit supprimé avec succès.');
+        }
+      } catch (error) {
+        setAdminMessage(error.message, 'error');
+      }
+    }
 
     // AJOUTER UN PRODUIT
     document.getElementById('add-product-form').addEventListener('submit', async (e) => {

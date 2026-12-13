@@ -361,6 +361,51 @@ def update_product(product_id):
     conn.close()
     return jsonify(updated), 200
 
+@app.route("/api/products/<int:product_id>", methods=["DELETE"])
+@admin_required
+def delete_product(product_id):
+    conn = None
+    cur = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM products WHERE id = %s FOR UPDATE;", (product_id,))
+        product = cur.fetchone()
+        if not product:
+            conn.rollback()
+            return jsonify({"error": "Produit introuvable."}), 404
+
+        cur.execute("SELECT 1 FROM order_items WHERE product_id = %s LIMIT 1;", (product_id,))
+        has_order_history = cur.fetchone() is not None
+        if has_order_history:
+            cur.execute("UPDATE products SET is_active = FALSE WHERE id = %s;", (product_id,))
+            message = "Produit retiré de la boutique. Il reste dans l’historique des commandes."
+        else:
+            cur.execute("DELETE FROM products WHERE id = %s;", (product_id,))
+            message = "Produit supprimé avec succès."
+
+        conn.commit()
+        return jsonify({"message": message}), 200
+    except Exception as error:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                app.logger.exception("Impossible d’annuler la suppression du produit.")
+        app.logger.exception("Erreur lors de la suppression du produit")
+        return jsonify({"error": str(error)}), 500
+    finally:
+        if cur:
+            try:
+                cur.close()
+            except Exception:
+                app.logger.exception("Impossible de fermer le curseur après la suppression du produit.")
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                app.logger.exception("Impossible de fermer la connexion après la suppression du produit.")
+
 # --- ROUTES COMMANDES CLIENT ---
 @app.route("/api/orders", methods=["POST"])
 @client_required
