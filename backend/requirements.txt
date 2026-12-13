@@ -1,0 +1,5 @@
+Flask
+Flask-Cors
+psycopg2-binary
+PyJWT
+python-dotenv
