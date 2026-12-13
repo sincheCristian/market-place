@@ -509,9 +509,11 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Commande impossible.');
+        const orderUrl = `${window.location.origin}/commande/${encodeURIComponent(data.order.order_code)}`;
         const message = [
           'Bonjour, une nouvelle commande a été passée.',
           `Commande : ${data.order.order_code}`,
+          `Suivi de la commande : ${orderUrl}`,
           `Client : ${customerName}`,
           `Téléphone : ${customerPhone}`,
           `Adresse : ${deliveryAddress}`,
@@ -527,7 +529,7 @@
         } else {
           whatsappLink.href = whatsappUrl;
           whatsappLink.hidden = false;
-          receiptLink.href = `/commande/${encodeURIComponent(data.order.order_code)}`;
+          receiptLink.href = orderUrl;
           receiptLink.hidden = false;
         }
         localStorage.removeItem('cart');
@@ -539,7 +541,7 @@
         msg.className = 'feedback-message success';
         if (whatsappOpened) {
           window.setTimeout(() => {
-            window.location.href = `/commande/${encodeURIComponent(data.order.order_code)}`;
+            window.location.href = orderUrl;
           }, 700);
         }
       } catch (error) {
