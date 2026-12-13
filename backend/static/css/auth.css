@@ -1,0 +1,23 @@
+.auth-box { max-width: 420px; margin: 60px auto; }
+.tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+.tabs button {
+  flex: 1;
+  padding: 10px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 700;
+  background: #e2e8f0;
+  color: var(--text);
+}
+.tabs button.active { background: var(--primary); color: #fff; }
+.error { color: var(--danger); margin-bottom: 12px; font-size: 14px; font-weight: 500; }
+
+@media (max-width: 768px) {
+  .auth-box { width: calc(100% - 24px); margin: 20px auto; padding: 16px; }
+  .tabs { gap: 8px; }
+  .tabs button { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .auth-box { width: auto; margin: 20px 12px; }
+}

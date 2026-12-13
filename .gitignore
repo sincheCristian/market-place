@@ -1,0 +1,16 @@
+# Variables d'environnement (Mots de passe & Clés secrètes)
+.env
+backend/.env
+frontend/.env
+!.env.example
+backend/.env
+
+# Fichiers Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Fichiers React / Node.js
+node_modules/
+dist/

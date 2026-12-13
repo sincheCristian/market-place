@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Commande {{ order_code }}</title>
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/commande.css">
+</head>
+<body class="receipt-page">
+  <div class="container">
+    <div id="receipt" class="card receipt-box">
+      <p style="text-align:center; color:var(--muted);">Chargement de la commande...</p>
+    </div>
+  </div>
+
+  <script>
+    const orderCode = "{{ order_code }}";
+
+    const statusLabels = {
+      en_attente: { text: "En attente", cls: "badge-warning" },
+      confirmee: { text: "Confirmée", cls: "badge-success" },
+      en_livraison: { text: "En livraison", cls: "badge-warning" },
+      livree: { text: "Livrée", cls: "badge-success" },
+      annulee: { text: "Annulée", cls: "badge-danger" }
+    };
+
+    async function loadOrder() {
+      const res = await fetch(`/api/orders/${orderCode}`);
+      const box = document.getElementById('receipt');
+      if (!res.ok) {
+        box.innerHTML = `<h3 style="color:var(--danger); text-align:center;">Commande ${orderCode} introuvable.</h3>`;
+        return;
+      }
+
+      const o = await res.json();
+      const st = statusLabels[o.status] || { text: o.status, cls: "badge-warning" };
+      const dateStr = new Date(o.created_at).toLocaleString('fr-FR');
+
+      box.innerHTML = `
+        <div class="receipt-header">
+          <div>
+            <h2>🧾 Bon de Commande</h2>
+            <small style="color:var(--muted);">${dateStr}</small>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:18px; font-weight:800;">${o.order_code}</div>
+            <span class="badge ${st.cls}">${st.text}</span>
+          </div>
+        </div>
+
+        <div class="info-grid">
+          <div><strong>Client :</strong><br>${o.customer_name}</div>
+          <div><strong>Téléphone :</strong><br>${o.customer_phone}</div>
+          <div class="address-info"><strong>Adresse de livraison :</strong><br>${o.delivery_address}</div>
+        </div>
+
+        <div class="items-table-scroll">
+          <table class="items-table">
+            <thead>
+              <tr>
+                <th>Article</th>
+                <th>Qté</th>
+                <th>Prix U.</th>
+                <th>Sous-total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${o.items.map(item => `
+                <tr>
+                  <td>${item.product_name}</td>
+                  <td>${item.quantity}</td>
+                  <td>${Number(item.unit_price).toLocaleString()} TL</td>
+                  <td><strong>${(item.quantity * Number(item.unit_price)).toLocaleString()} TL</strong></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="total-row">
+          <span>Total à payer</span>
+          <span>${Number(o.total_amount).toLocaleString()} TL</span>
+        </div>
+
+        <div style="margin-top:22px; text-align:center;">
+          <a href="/" class="btn btn-dark" style="text-decoration:none;">Retour à la boutique</a>
+        </div>
+      `;
+    }
+
+    loadOrder();
+  </script>
+</body>
+</html>

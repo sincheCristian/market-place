@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Espace Vendeur - Alimentation Pro</title>
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/admin.css">
+</head>
+<body class="theme-admin">
+  <div class="admin-shell">
+    <aside class="admin-sidebar">
+      <a class="admin-brand" href="/">
+        <span class="admin-brand-mark">A</span>
+        <span>ALIMENTATION<small>ESPACE VENDEUR</small></span>
+      </a>
+      <p class="admin-nav-label">GESTION</p>
+      <nav class="admin-tabs" aria-label="Navigation vendeur">
+        <button id="btn-tab-orders" class="active" onclick="switchAdminTab('orders')"><span>▤</span>Commandes</button>
+        <button id="btn-tab-products" onclick="switchAdminTab('products')"><span>▦</span>Produits & stocks</button>
+      </nav>
+      <div class="admin-sidebar-bottom">
+        <span class="admin-online-dot"></span>
+        <div><strong>Session sécurisée</strong><small>Accès vendeur</small></div>
+      </div>
+    </aside>
+    <div class="admin-main">
+      <div id="account-toast" class="account-toast" role="status" aria-live="polite" hidden></div>
+      <nav class="navbar admin-topbar">
+        <div class="admin-page-title"><span>ESPACE VENDEUR</span><strong>Tableau de bord</strong></div>
+        <div class="admin-user-actions">
+          <span class="admin-user-mark">V</span>
+          <span id="admin-name"></span>
+          <button class="btn btn-danger" onclick="logout()">Déconnexion</button>
+        </div>
+      </nav>
+
+      <div class="container">
+    <p id="admin-error" class="feedback-message" role="status" aria-live="polite"></p>
+    <!-- STATISTIQUES DASHBOARD -->
+    <div class="kpi-grid">
+      <div class="card kpi-card">
+        <h3>Chiffre d'affaires</h3>
+        <div class="value" id="kpi-revenue">0 TL</div>
+      </div>
+      <div class="card kpi-card">
+        <h3>Commandes en attente</h3>
+        <div class="value" id="kpi-pending" style="color: var(--warning);">0</div>
+      </div>
+      <div class="card kpi-card">
+        <h3>Alertes Stock Faible</h3>
+        <div class="value" id="kpi-lowstock" style="color: var(--danger);">0</div>
+      </div>
+    </div>
+
+    <!-- SECTION 1 : COMMANDES -->
+    <div id="section-orders" class="card">
+      <h2 style="margin-bottom:12px;">Commandes reçues</h2>
+      <div class="table-scroll">
+        <table class="orders-table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Client</th>
+              <th>Téléphone</th>
+              <th>Adresse</th>
+              <th>Total</th>
+              <th>Statut</th>
+              <th>Détail</th>
+            </tr>
+          </thead>
+          <tbody id="orders-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- SECTION 2 : PRODUITS & STOCKS -->
+    <div id="section-products" style="display:none;">
+      <div class="card" style="margin-bottom:24px;">
+        <h2 style="margin-bottom:14px;">➕ Ajouter un produit alimentaire</h2>
+        <form id="add-product-form">
+          <div class="form-grid">
+            <div>
+              <label>Nom du produit *</label>
+              <input type="text" id="p-name" required placeholder="Ex: Riz Parfumé">
+            </div>
+            <div>
+              <label for="p-cat">Catégorie *</label>
+              <select id="p-cat" required>
+                <option value="" selected disabled>Choisir une catégorie</option>
+                <option value="Céréale">Céréale</option>
+                <option value="Huile">Huile</option>
+                <option value="Légume">Légume</option>
+                <option value="Autres">Autres</option>
+              </select>
+            </div>
+            <div>
+              <label>Unité / Format *</label>
+              <input type="text" id="p-unit" required placeholder="Ex: Sac 25kg, Bidon 5L">
+            </div>
+            <div>
+              <label>Prix unitaire (TL) *</label>
+              <input type="number" id="p-price" required min="0">
+            </div>
+            <div>
+              <label>Quantité en stock *</label>
+              <input type="number" id="p-stock" required min="0">
+            </div>
+            <div>
+              <label for="p-img">Image du produit</label>
+              <input type="file" id="p-img" accept="image/jpeg,image/png,image/webp,image/gif">
+              <small class="image-upload-help">JPG, PNG, WEBP ou GIF — 5 Mo maximum.</small>
+            </div>
+          </div>
+          <button type="submit" class="btn">Enregistrer le produit</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-bottom:12px;">Inventaire & Mise à jour rapide des stocks</h2>
+        <div class="table-scroll">
+          <table class="products-table">
+            <thead>
+              <tr>
+                <th>Photo</th>
+                <th>Produit</th>
+                <th>Unité</th>
+                <th>Prix (TL)</th>
+                <th>Stock actuel</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="products-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+    </div>
+  </div>
+
+  <script>
+    const token = localStorage.getItem('admin_token');
+    let products = [];
+    let user = {};
+    try {
+      user = JSON.parse(localStorage.getItem('admin_user') || '{}');
+    } catch (error) {
+      user = {};
+    }
+
+    function redirectToAdminLogin() {
+      localStorage.removeItem('admin_token');
+      localStorage.removeItem('admin_user');
+      window.location.replace('/connexion');
+    }
+
+    function handleAuthFailure(res) {
+      if (res.status === 401 || res.status === 403) {
+        redirectToAdminLogin();
+        return true;
+      }
+      return false;
+    }
+
+    function escapeHtml(value) {
+      const span = document.createElement('span');
+      span.textContent = value == null ? '' : String(value);
+      return span.innerHTML;
+    }
+
+    function setAdminMessage(text, type) {
+      const message = document.getElementById('admin-error');
+      message.textContent = text;
+      message.className = text ? `feedback-message ${type}` : 'feedback-message';
+    }
+
+    let accountToastTimeout;
+
+    function showAccountToast(text) {
+      const toast = document.getElementById('account-toast');
+      window.clearTimeout(accountToastTimeout);
+      toast.textContent = text;
+      toast.hidden = false;
+      accountToastTimeout = window.setTimeout(() => { toast.hidden = true; }, 1500);
+    }
+
+    if (token && user.role === 'admin') {
+      document.getElementById('admin-name').textContent = user.full_name || 'Vendeur';
+    }
+    const accountNotice = sessionStorage.getItem('account_notice');
+    if (accountNotice) {
+      sessionStorage.removeItem('account_notice');
+      showAccountToast(accountNotice);
+    }
+
+    function logout() {
+      sessionStorage.setItem('account_notice', 'Déconnexion réussie.');
+      redirectToAdminLogin();
+    }
+
+    function switchAdminTab(tab) {
+      document.getElementById('section-orders').style.display = tab === 'orders' ? 'block' : 'none';
+      document.getElementById('section-products').style.display = tab === 'products' ? 'block' : 'none';
+      document.getElementById('btn-tab-orders').classList.toggle('active', tab === 'orders');
+      document.getElementById('btn-tab-products').classList.toggle('active', tab === 'products');
+    }
+
+    // CHARGER DASHBOARD + COMMANDES
+    async function loadDashboard() {
+      try {
+        const res = await fetch('/api/admin/dashboard', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (handleAuthFailure(res)) return false;
+        if (!res.ok) throw new Error('Impossible de charger le tableau de bord.');
+        const data = await res.json();
+        document.getElementById('kpi-revenue').textContent = `${Number(data.revenue).toLocaleString()} TL`;
+        document.getElementById('kpi-pending').textContent = data.pending_orders;
+        document.getElementById('kpi-lowstock').textContent = data.low_stock_products.length;
+
+        const tbody = document.getElementById('orders-tbody');
+        tbody.innerHTML = data.orders.map(o => `
+          <tr>
+            <td><strong>${escapeHtml(o.order_code)}</strong></td>
+            <td>${escapeHtml(o.customer_name)}</td>
+            <td>${escapeHtml(o.customer_phone)}</td>
+            <td>${escapeHtml(o.delivery_address)}</td>
+            <td><strong>${Number(o.total_amount).toLocaleString()} TL</strong></td>
+            <td>
+              <select onchange="updateOrderStatus(${o.id}, this.value)" style="margin:0; padding:6px;">
+                <option value="en_attente" ${o.status === 'en_attente' ? 'selected' : ''}>En attente</option>
+                <option value="confirmee" ${o.status === 'confirmee' ? 'selected' : ''}>Confirmée</option>
+                <option value="en_livraison" ${o.status === 'en_livraison' ? 'selected' : ''}>En livraison</option>
+                <option value="livree" ${o.status === 'livree' ? 'selected' : ''}>Livrée</option>
+                <option value="annulee" ${o.status === 'annulee' ? 'selected' : ''}>Annulée</option>
+              </select>
+            </td>
+            <td><a href="/commande/${encodeURIComponent(o.order_code)}" target="_blank" class="btn btn-dark" style="text-decoration:none; padding:6px 10px;">Voir</a></td>
+          </tr>
+        `).join('');
+        return true;
+      } catch (error) {
+        setAdminMessage(error.message, 'error');
+        return false;
+      }
+    }
+
+    async function updateOrderStatus(orderId, status) {
+      try {
+        const res = await fetch(`/api/admin/orders/${orderId}/status`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ status })
+        });
+        if (handleAuthFailure(res)) return;
+        if (!res.ok) throw new Error('Impossible de modifier le statut de la commande.');
+        if (await loadDashboard()) showAccountToast('Statut de la commande mis à jour.');
+      } catch (error) {
+        setAdminMessage(error.message, 'error');
+      }
+    }
+
+    // CHARGER PRODUITS & STOCKS
+    async function loadProducts() {
+      try {
+        const res = await fetch('/api/products');
+        if (!res.ok) throw new Error('Impossible de charger les produits.');
+        products = await res.json();
+        const tbody = document.getElementById('products-tbody');
+        tbody.innerHTML = products.map(p => `
+          <tr>
+            <td><img src="${escapeHtml(p.image_url || 'https://via.placeholder.com/45?text=Food')}" alt="" class="prod-thumb"></td>
+            <td><strong>${escapeHtml(p.name)}</strong><br><small style="color:var(--muted)">${escapeHtml(p.category || '')}</small></td>
+            <td>${escapeHtml(p.unit)}</td>
+            <td><input type="number" id="price-${p.id}" value="${Number(p.price)}" class="price-input" min="0" step="0.01" required aria-label="Prix de ${escapeHtml(p.name)}"></td>
+            <td>
+              <input type="number" id="stock-${p.id}" value="${p.stock_quantity}" class="stock-input" min="0" required aria-label="Stock de ${escapeHtml(p.name)}">
+              ${p.stock_quantity <= p.low_stock_threshold ? '<span class="badge badge-danger">Faible</span>' : ''}
+            </td>
+            <td>
+              <button class="btn save-stock-button" data-product-id="${Number(p.id)}" style="padding:6px 12px;">Mettre à jour</button>
+            </td>
+          </tr>
+        `).join('');
+        return true;
+      } catch (error) {
+        setAdminMessage(error.message, 'error');
+        return false;
+      }
+    }
+
+    document.getElementById('products-tbody').addEventListener('click', (event) => {
+      const button = event.target.closest('.save-stock-button');
+      if (!button) return;
+      const product = products.find(item => Number(item.id) === Number(button.dataset.productId));
+      if (product) saveStock(product);
+    });
+
+    // AJOUTER UN PRODUIT
+    document.getElementById('add-product-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const imageFile = document.getElementById('p-img').files[0];
+      if (imageFile && imageFile.size > 5 * 1024 * 1024) {
+        setAdminMessage('L’image ne doit pas dépasser 5 Mo.', 'error');
+        return;
+      }
+      const payload = {
+        name: document.getElementById('p-name').value,
+        category: document.getElementById('p-cat').value,
+        unit: document.getElementById('p-unit').value,
+        price: Number(document.getElementById('p-price').value),
+        stock_quantity: Number(document.getElementById('p-stock').value)
+      };
+      const formData = new FormData();
+      Object.entries(payload).forEach(([key, value]) => formData.append(key, String(value)));
+      if (imageFile) formData.append('image', imageFile);
+      try {
+        const res = await fetch('/api/products', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${token}` },
+          body: formData
+        });
+        if (handleAuthFailure(res)) return;
+        if (!res.ok) {
+          const data = await res.json();
+          setAdminMessage(data.error || 'Impossible d’ajouter le produit.', 'error');
+          return;
+        }
+        e.target.reset();
+        const productsLoaded = await loadProducts();
+        const dashboardLoaded = await loadDashboard();
+        if (productsLoaded && dashboardLoaded) showAccountToast('Produit ajouté avec succès.');
+      } catch (error) {
+        setAdminMessage(error.message, 'error');
+      }
+    });
+
+    // METTRE À JOUR LE STOCK D'UN PRODUIT
+    async function saveStock(product) {
+      const priceInput = document.getElementById(`price-${product.id}`);
+      const stockInput = document.getElementById(`stock-${product.id}`);
+      if (!priceInput.reportValidity() || !stockInput.reportValidity()) return;
+      const newPrice = Number(priceInput.value);
+      const newStock = Number(stockInput.value);
+      try {
+        const res = await fetch(`/api/products/${product.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ ...product, price: newPrice, stock_quantity: newStock })
+        });
+        if (handleAuthFailure(res)) return;
+        if (!res.ok) {
+          const data = await res.json();
+          setAdminMessage(data.error || 'Impossible de modifier le stock.', 'error');
+          return;
+        }
+        const productsLoaded = await loadProducts();
+        const dashboardLoaded = await loadDashboard();
+        if (productsLoaded && dashboardLoaded) showAccountToast('Prix et stock mis à jour avec succès.');
+      } catch (error) {
+        setAdminMessage(error.message, 'error');
+      }
+    }
+
+    async function initializeAdmin() {
+      if (!token || user.role !== 'admin') {
+        redirectToAdminLogin();
+        return;
+      }
+      if (await loadDashboard()) await loadProducts();
+    }
+
+    initializeAdmin();
+  </script>
+</body>
+</html>
