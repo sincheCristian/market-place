@@ -1,7 +1,8 @@
 import os
 import random
 import datetime
-import uuid
+import base64
+import binascii
 from functools import wraps
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -15,8 +16,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 app = Flask(__name__)
-MAX_IMAGE_SIZE = 5 * 1024 * 1024
-app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_SIZE + 1024 * 1024
+MAX_REQUEST_SIZE = 4_500_000
+MAX_IMAGE_SIZE = MAX_REQUEST_SIZE
+app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_SIZE
 CORS(app)
 SECRET_KEY = os.getenv("SECRET_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -28,7 +30,7 @@ if not DATABASE_URL:
 
 @app.errorhandler(RequestEntityTooLarge)
 def handle_request_entity_too_large(_error):
-    return jsonify({"error": "La taille maximale de l’image est de 5 Mo."}), 413
+    return jsonify({"error": "La requête dépasse la limite de 4,5 Mo."}), 413
 
 def get_db_connection():
     return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
@@ -36,6 +38,17 @@ def get_db_connection():
 def get_json_object():
     data = request.get_json(silent=True)
     return data if isinstance(data, dict) else {}
+
+def get_image_mime_type(image_data):
+    if image_data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if image_data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image_data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if image_data.startswith(b"RIFF") and image_data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 # --- DÉCORATEURS DE SÉCURITÉ ---
 def token_required(f):
@@ -224,6 +237,9 @@ def add_product():
     required = ("name", "category", "price", "stock_quantity")
     if any(field not in data for field in required):
         return jsonify({"error": "Nom, catégorie, prix et stock sont obligatoires."}), 400
+    product_name = data.get("name")
+    if not isinstance(product_name, str) or not product_name.strip():
+        return jsonify({"error": "Le nom du produit est invalide."}), 400
     category = data["category"]
     if category not in ("Céréale", "Huile", "Légume", "Autres"):
         return jsonify({"error": "Catégorie invalide."}), 400
@@ -233,41 +249,47 @@ def add_product():
         low_stock_threshold = int(data.get("low_stock_threshold", 5))
     except (TypeError, ValueError):
         return jsonify({"error": "Prix ou stock invalide."}), 400
-    if not (data["name"] or "").strip() or price < 0 or stock_quantity < 0 or low_stock_threshold < 0:
+    if price < 0 or stock_quantity < 0 or low_stock_threshold < 0:
         return jsonify({"error": "Informations produit invalides."}), 400
-    image_url = data.get("image_url", "")
-    image_data = None
-    image_extension = None
+    image_url = data.get("image_url", "") or ""
+    if not isinstance(image_url, str):
+        return jsonify({"error": "Le format de l’image est invalide."}), 400
     if image_file and image_file.filename:
         image_data = image_file.read()
         if len(image_data) > MAX_IMAGE_SIZE:
-            return jsonify({"error": "L’image ne doit pas dépasser 5 Mo."}), 413
-        if image_data.startswith(b"\x89PNG\r\n\x1a\n"):
-            image_extension = ".png"
-        elif image_data.startswith(b"\xff\xd8\xff"):
-            image_extension = ".jpg"
-        elif image_data.startswith((b"GIF87a", b"GIF89a")):
-            image_extension = ".gif"
-        elif image_data.startswith(b"RIFF") and image_data[8:12] == b"WEBP":
-            image_extension = ".webp"
-        else:
+            return jsonify({"error": "L’image dépasse la limite de 4,5 Mo."}), 413
+        image_mime_type = get_image_mime_type(image_data)
+        if not image_mime_type:
             return jsonify({"error": "Choisissez une image JPG, PNG, WEBP ou GIF valide."}), 400
+        image_url = f"data:{image_mime_type};base64,{base64.b64encode(image_data).decode('ascii')}"
+    elif image_url.startswith("data:"):
+        try:
+            data_url_header, encoded_image = image_url.split(",", 1)
+            image_mime_type, encoding = data_url_header[5:].split(";", 1)
+            image_data = base64.b64decode(encoded_image, validate=True)
+        except (ValueError, binascii.Error):
+            return jsonify({"error": "L’image encodée n’est pas une Data URL valide."}), 400
+        if encoding != "base64" or get_image_mime_type(image_data) != image_mime_type:
+            return jsonify({"error": "La Data URL ne contient pas une image valide."}), 400
 
     conn = None
     cur = None
-    image_path = None
     try:
-        if image_data is not None and image_extension is not None:
-            upload_directory = os.path.join(app.root_path, "static", "uploads")
-            os.makedirs(upload_directory, exist_ok=True)
-            image_filename = f"{uuid.uuid4().hex}{image_extension}"
-            image_path = os.path.join(upload_directory, image_filename)
-            with open(image_path, "wb") as uploaded_image:
-                uploaded_image.write(image_data)
-            image_url = f"/static/uploads/{image_filename}"
-
         conn = get_db_connection()
         cur = conn.cursor()
+        if image_url.startswith("data:image/"):
+            cur.execute(
+                """
+                SELECT data_type
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'products'
+                  AND column_name = 'image_url';
+                """
+            )
+            image_column = cur.fetchone()
+            if not image_column or image_column["data_type"] != "text":
+                raise ValueError("La colonne products.image_url doit être de type TEXT dans Neon.")
         cur.execute(
             """
             INSERT INTO products (name, description, category, unit, price, stock_quantity, low_stock_threshold, image_url)
@@ -275,7 +297,7 @@ def add_product():
             RETURNING *;
             """,
             (
-                data["name"].strip(),
+                product_name.strip(),
                 data.get("description", ""),
                 category,
                 data.get("unit", "unité"),
@@ -288,21 +310,25 @@ def add_product():
         new_product = cur.fetchone()
         conn.commit()
         return jsonify(new_product), 201
-    except Exception:
+    except Exception as error:
         if conn:
-            conn.rollback()
-        if image_path and os.path.exists(image_path):
             try:
-                os.remove(image_path)
-            except OSError:
-                app.logger.exception("Impossible de supprimer l’image du produit après une erreur.")
+                conn.rollback()
+            except Exception:
+                app.logger.exception("Impossible d’annuler la transaction après une erreur.")
         app.logger.exception("Erreur lors de l’ajout du produit")
-        return jsonify({"error": "Impossible d’ajouter le produit pour le moment."}), 500
+        return jsonify({"error": str(error)}), 500
     finally:
         if cur:
-            cur.close()
+            try:
+                cur.close()
+            except Exception:
+                app.logger.exception("Impossible de fermer le curseur après l’ajout du produit.")
         if conn:
-            conn.close()
+            try:
+                conn.close()
+            except Exception:
+                app.logger.exception("Impossible de fermer la connexion après l’ajout du produit.")
 
 @app.route("/api/products/<int:product_id>", methods=["PUT"])
 @admin_required
