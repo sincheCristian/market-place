@@ -1,5 +1,4 @@
 .receipt-box { max-width: 620px; margin: 40px auto; }
-.address-info { grid-column: span 2; }
 .receipt-header {
   display: flex;
   justify-content: space-between;
@@ -36,7 +35,6 @@
   .receipt-header { align-items: flex-start; flex-direction: column; gap: 10px; }
   .receipt-header > div:last-child { text-align: left !important; }
   .info-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
-  .address-info { grid-column: 1; }
   .items-table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
   .items-table { min-width: 520px; }
   .items-table th:not(:first-child), .items-table td:not(:first-child) { white-space: nowrap; }

@@ -68,8 +68,6 @@
             <tr>
               <th>Code</th>
               <th>Client</th>
-              <th>Téléphone</th>
-              <th>Adresse</th>
               <th>Total</th>
               <th>Statut</th>
               <th>Détail</th>
@@ -390,8 +388,6 @@
           <tr>
             <td><strong>${escapeHtml(o.order_code)}</strong></td>
             <td>${escapeHtml(o.customer_name)}</td>
-            <td>${escapeHtml(o.customer_phone)}</td>
-            <td>${escapeHtml(o.delivery_address)}</td>
             <td><strong>${Number(o.total_amount).toLocaleString()} TL</strong></td>
             <td>
               <select data-current-status="${escapeHtml(o.status)}" onchange="updateOrderStatus(${o.id}, this.value, this)" style="margin:0; padding:6px;">

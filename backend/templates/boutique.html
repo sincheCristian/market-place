@@ -125,13 +125,9 @@
           <div id="cart-items"></div>
           <div class="cart-total"><span>Total estime</span><strong id="cart-total">0 TL</strong></div>
           <form id="checkout-form" class="checkout-form">
-            <h3>Informations de livraison</h3>
+            <h3>Informations de commande</h3>
             <label for="customer-name">Nom complet *</label>
             <input id="customer-name" name="customer_name" type="text" autocomplete="name" required>
-            <label for="customer-phone">Numéro de téléphone / WhatsApp *</label>
-            <input id="customer-phone" name="customer_phone" type="tel" autocomplete="tel" required>
-            <label for="customer-address">Adresse ou quartier de livraison *</label>
-            <input id="customer-address" name="delivery_address" type="text" autocomplete="street-address" required>
             <label for="customer-notes">Notes (facultatif)</label>
             <textarea id="customer-notes" name="notes"></textarea>
             <div id="checkout-msg" class="feedback-message" role="status" aria-live="polite"></div>
@@ -218,10 +214,35 @@
       return true;
     }
 
+    async function fetchWithRetry(url, options) {
+      const retryableStatuses = [500, 502, 503, 504];
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 9000);
+        let response;
+        try {
+          response = await fetch(url, { ...options, signal: controller.signal });
+        } catch (error) {
+          if (attempt === 1) throw error;
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
+        if (response) {
+          if (attempt === 0 && retryableStatuses.includes(response.status)) {
+            await new Promise(resolve => window.setTimeout(resolve, 1500));
+            continue;
+          }
+          return response;
+        }
+        await new Promise(resolve => window.setTimeout(resolve, 1500));
+      }
+      throw new Error('La requête a échoué.');
+    }
+
     async function loadProducts() {
       const grid = document.getElementById('products-grid');
       try {
-        const res = await fetch('/api/products');
+        const res = await fetchWithRetry('/api/products');
         if (!res.ok) throw new Error('Impossible de charger les produits.');
         allProducts = await res.json();
         const heroImage = document.getElementById('hero-image');
@@ -505,63 +526,89 @@
       window.location.href = '/panier';
     });
 
+    function createOrderIdempotencyKey() {
+      const bytes = new Uint8Array(6);
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        for (let index = 0; index < bytes.length; index += 1) {
+          bytes[index] = Math.floor(Math.random() * 256);
+        }
+      }
+      return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    let pendingOrderRequest = null;
     const checkoutForm = document.getElementById('checkout-form');
     if (checkoutForm) checkoutForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       const submitButton = checkoutForm.querySelector('button[type="submit"]');
+      if (submitButton.disabled) return;
+      const originalButtonText = submitButton.textContent;
       submitButton.disabled = true;
+      submitButton.textContent = 'Envoi de la commande...';
       const msg = document.getElementById('checkout-msg');
       const whatsappLink = document.getElementById('checkout-whatsapp-link');
       const receiptLink = document.getElementById('checkout-receipt-link');
-      const whatsappWindow = window.open('about:blank', '_blank');
-      if (whatsappWindow) whatsappWindow.opener = null;
       whatsappLink.hidden = true;
       receiptLink.hidden = true;
       msg.textContent = '';
       msg.className = 'feedback-message';
-      let whatsappOpened = false;
+      let orderCreated = false;
       try {
         const orderItems = cart.map(item => ({ ...item }));
-        const customerName = document.getElementById('customer-name').value;
-        const customerPhone = document.getElementById('customer-phone').value;
-        const deliveryAddress = document.getElementById('customer-address').value;
-        const notes = document.getElementById('customer-notes').value;
-        const res = await fetch('/api/orders', {
+        const currentPayload = {
+          items: orderItems.map(item => ({ product_id: item.product_id, quantity: item.quantity })),
+          customer_name: document.getElementById('customer-name').value,
+          notes: document.getElementById('customer-notes').value
+        };
+        if (!pendingOrderRequest) {
+          pendingOrderRequest = {
+            idempotencyKey: createOrderIdempotencyKey(),
+            payload: currentPayload,
+            cartItems: orderItems
+          };
+        } else if (JSON.stringify(currentPayload) !== JSON.stringify(pendingOrderRequest.payload)) {
+          throw new Error('La commande précédente n’a pas pu être confirmée. Restaurez son contenu avant de réessayer.');
+        }
+
+        const request = pendingOrderRequest;
+        const res = await fetchWithRetry('/api/orders', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            items: orderItems.map(item => ({ product_id: item.product_id, quantity: item.quantity })),
-            customer_name: customerName,
-            customer_phone: customerPhone,
-            delivery_address: deliveryAddress,
-            notes
-          })
+          body: JSON.stringify({ ...request.payload, idempotency_key: request.idempotencyKey })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Commande impossible.');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (res.status >= 400 && res.status < 500) pendingOrderRequest = null;
+          throw new Error(data.error || 'Commande impossible.');
+        }
+        if (!data.order || !data.order.order_code) {
+          throw new Error('La réponse de commande est invalide. Réessayez sans modifier votre panier.');
+        }
+
+        const submittedItems = request.cartItems;
+        const customerName = request.payload.customer_name;
+        const notes = request.payload.notes;
         const orderUrl = `${window.location.origin}/commande/${encodeURIComponent(data.order.order_code)}`;
         const message = [
           'Bonjour, je souhaite commander.',
           `Commande : ${data.order.order_code}`,
           `Suivi de la commande : ${orderUrl}`,
           `Client : ${customerName}`,
-          `Téléphone : ${customerPhone}`,
-          `Adresse : ${deliveryAddress}`,
           'Articles :',
-          ...orderItems.map(item => `- ${item.name} x ${item.quantity}`),
+          ...submittedItems.map(item => `- ${item.name} x ${item.quantity}`),
           `Total : ${Number(data.order.total_amount).toLocaleString('fr-FR')} TL`,
           notes ? `Notes : ${notes}` : ''
         ].filter(Boolean).join('\n');
         const whatsappUrl = `https://wa.me/905072629860?text=${encodeURIComponent(message)}`;
-        if (whatsappWindow && !whatsappWindow.closed) {
-          whatsappWindow.location.href = whatsappUrl;
-          whatsappOpened = true;
-        } else {
-          whatsappLink.href = whatsappUrl;
-          whatsappLink.hidden = false;
-          receiptLink.href = orderUrl;
-          receiptLink.hidden = false;
-        }
+        whatsappLink.href = whatsappUrl;
+        whatsappLink.textContent = `Ouvrir WhatsApp manuellement — commande ${data.order.order_code}`;
+        whatsappLink.hidden = false;
+        receiptLink.href = orderUrl;
+        receiptLink.hidden = false;
+        pendingOrderRequest = null;
+        orderCreated = true;
         cart = [];
         try {
           localStorage.removeItem('cart');
@@ -570,24 +617,23 @@
           showStoreMessage('Commande enregistrée, mais le panier enregistré par le navigateur n’a pas pu être vidé.', 'error');
         }
         renderCart();
-        msg.textContent = whatsappOpened
-          ? 'Commande enregistrée. WhatsApp est ouvert avec le message prérempli : vous pouvez l’envoyer.'
-          : 'Commande enregistrée. Ouvrez WhatsApp avec le lien ci-dessous pour envoyer le message.';
+        msg.textContent = 'Commande enregistrée. WhatsApp va s’ouvrir avec le message prérempli. Vous pouvez aussi utiliser le lien manuel ci-dessous.';
         msg.className = 'feedback-message success';
-        if (whatsappOpened) {
-          window.setTimeout(() => {
-            window.location.href = orderUrl;
-          }, 700);
-        }
+        submitButton.textContent = 'Commande enregistrée';
+        window.location.href = whatsappUrl;
       } catch (error) {
-        if (whatsappWindow && !whatsappWindow.closed) whatsappWindow.close();
-        submitButton.disabled = false;
         msg.textContent = error.message;
         msg.className = 'feedback-message error';
+      } finally {
+        if (!orderCreated) {
+          submitButton.disabled = false;
+          submitButton.textContent = originalButtonText;
+        }
       }
     });
 
     renderCart();
+    fetch('/api/ping', { cache: 'no-store' }).catch(() => {});
     loadProducts();
   </script>
 </body>

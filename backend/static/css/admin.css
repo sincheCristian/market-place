@@ -112,6 +112,7 @@ body.theme-admin .btn-danger:hover { background: #a63844; }
   .admin-product-dialog { width: calc(100vw - 20px); max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); }
   .admin-product-modal { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); padding: 18px 14px; }
   .admin-product-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .admin-product-gallery { min-width: 0; }
   .admin-product-main-image { height: min(40vh, 260px); min-height: 180px; }
   .admin-product-editor h2 { font-size: 20px; }
   #admin-product-edit-form input, #admin-product-edit-form select, #admin-product-edit-form textarea { font-size: 16px; }
@@ -154,6 +155,13 @@ body.theme-admin .btn-danger:hover { background: #a63844; }
   .kpi-card .value { font-size: 18px; }
   #section-products > .card { padding: 12px; }
   #add-product-form button { width: 100%; }
+}
+@media (max-width: 600px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  #add-product-form input, #add-product-form select { width: 100%; min-width: 0; }
+  #add-product-form input[type="file"] { padding: 5px 2px; font-size: 11px; }
+  #add-product-form button { width: 100%; }
+  #admin-product-edit-form input[type="file"] { width: 100%; min-width: 0; }
 }
 @media (max-width: 600px) {
   #section-products .table-scroll { overflow: visible; }

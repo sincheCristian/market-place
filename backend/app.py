@@ -34,11 +34,27 @@ def handle_request_entity_too_large(_error):
     return jsonify({"error": "La requête dépasse la limite de 4,5 Mo."}), 413
 
 def get_db_connection():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor, connect_timeout=8)
 
 def get_json_object():
     data = request.get_json(silent=True)
     return data if isinstance(data, dict) else {}
+
+@app.route("/api/ping", methods=["GET"])
+def ping_database():
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+            cur.fetchone()
+        return jsonify({"status": "ok"}), 200
+    except psycopg2.Error as error:
+        app.logger.warning("Database ping failed: %s", error)
+        return jsonify({"error": "Base de données temporairement indisponible."}), 503
+    finally:
+        if conn:
+            conn.close()
 
 def get_image_mime_type(image_data):
     if image_data.startswith(b"\xff\xd8\xff"):
@@ -163,7 +179,15 @@ def login():
 def get_products():
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("SELECT * FROM products WHERE is_active = TRUE ORDER BY created_at DESC;")
+    cur.execute(
+        """
+        SELECT id, name, category, unit, price, stock_quantity, low_stock_threshold,
+               image_url, description, extra_images
+        FROM products
+        WHERE is_active = TRUE
+        ORDER BY created_at DESC;
+        """
+    )
     products = cur.fetchall()
     for product in products:
         stored_images = product.get("extra_images")
@@ -443,16 +467,32 @@ def create_order():
         return jsonify({"error": "Format du panier invalide."}), 400
     if not items:
         return jsonify({"error": "Le panier est vide."}), 400
-    required_customer = ("customer_name", "customer_phone", "delivery_address")
-    customer_details = {field: str(data.get(field) or "").strip() for field in required_customer}
-    if any(not customer_details[field] for field in required_customer):
-        return jsonify({"error": "Nom, telephone et adresse sont obligatoires."}), 400
+    customer_name = str(data.get("customer_name") or "").strip()
+    if not customer_name:
+        return jsonify({"error": "Le nom du client est obligatoire."}), 400
 
-    order_code = f"CMD-{random.randint(1000, 9999)}"
+    idempotency_key = str(data.get("idempotency_key") or "").strip().lower()
+    if idempotency_key and (
+        len(idempotency_key) != 12
+        or any(character not in "0123456789abcdef" for character in idempotency_key)
+    ):
+        return jsonify({"error": "Identifiant de commande invalide."}), 400
+    order_code = f"CMD-{idempotency_key.upper()}" if idempotency_key else f"CMD-{random.randint(1000, 9999)}"
     conn = get_db_connection()
     cur = conn.cursor()
 
     try:
+        if idempotency_key:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint);", (order_code,))
+            cur.execute(
+                "SELECT order_code, total_amount, created_at FROM orders WHERE order_code = %s;",
+                (order_code,)
+            )
+            existing_order = cur.fetchone()
+            if existing_order:
+                conn.commit()
+                return jsonify({"message": "Commande déjà enregistrée !", "order": existing_order}), 200
+
         total_amount = 0
         validated_items = []
         requested_quantities = {}
@@ -510,9 +550,9 @@ def create_order():
             """,
             (
                 order_code,
-                customer_details["customer_name"],
-                customer_details["customer_phone"],
-                customer_details["delivery_address"],
+                customer_name,
+                "",
+                "",
                 data.get("notes", ""),
                 total_amount
             )
@@ -538,7 +578,10 @@ def create_order():
 def get_order_by_code(order_code):
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("SELECT * FROM orders WHERE order_code = %s;", (order_code,))
+    cur.execute(
+        "SELECT id, order_code, customer_name, notes, total_amount, status, created_at FROM orders WHERE order_code = %s;",
+        (order_code,)
+    )
     order = cur.fetchone()
     if not order:
         cur.close()
@@ -567,7 +610,9 @@ def get_admin_dashboard():
     cur.execute("SELECT * FROM products WHERE stock_quantity <= low_stock_threshold AND is_active = TRUE;")
     low_stock_products = cur.fetchall()
 
-    cur.execute("SELECT * FROM orders ORDER BY created_at DESC;")
+    cur.execute(
+        "SELECT id, order_code, customer_name, total_amount, status, created_at FROM orders ORDER BY created_at DESC;"
+    )
     all_orders = cur.fetchall()
     order_items_by_order = {order["id"]: [] for order in all_orders}
     if order_items_by_order:
