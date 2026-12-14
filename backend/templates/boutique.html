@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Alimentation Pro - {% if page == 'cart' %}Mon panier{% elif page == 'orders' %}Mes commandes{% else %}Boutique{% endif %}</title>
+  <title>Alimentation Pro - {% if page == 'cart' %}Mon panier{% else %}Boutique{% endif %}</title>
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/boutique.css">
 </head>
@@ -27,14 +27,8 @@
       <nav class="sidebar-nav" aria-label="Navigation boutique">
         <a class="sidebar-link {% if page == 'catalogue' %}active{% endif %}" href="/"><span class="nav-icon">⌂</span> Boutique</a>
         <a class="sidebar-link {% if page == 'cart' %}active{% endif %}" href="/panier"><span class="nav-icon">▣</span> Mon panier <span id="sidebar-cart-count" class="sidebar-count">0</span></a>
-        <a id="orders-nav-link" class="sidebar-link {% if page == 'orders' %}active{% endif %}" href="/mes-commandes" hidden><span class="nav-icon">◷</span> Mes commandes</a>
       </nav>
       <div class="sidebar-spacer"></div>
-      <a id="sidebar-help" class="sidebar-help" href="/connexion">Besoin d'un compte ? <strong>Se connecter</strong></a>
-      <div id="sidebar-account-card" class="sidebar-account-card">
-        <span class="account-avatar">V</span>
-        <div><strong>Visiteur</strong><small>Mode decouverte</small></div>
-      </div>
     </aside>
 
     <div class="store-content">
@@ -43,7 +37,6 @@
           <span class="topbar-kicker">ESPACE BOUTIQUE</span>
           <strong>Votre marche, en mieux.</strong>
         </div>
-        <div id="account-actions"></div>
       </nav>
       {% if page == 'catalogue' %}
       <header class="store-hero">
@@ -92,6 +85,31 @@
             <p class="loading-state">Preparation de la boutique...</p>
           </div>
         </section>
+        <dialog id="product-detail-dialog" class="product-detail-dialog" aria-labelledby="product-modal-name">
+          <div class="product-modal">
+            <button id="product-modal-close" class="product-modal-close" type="button" aria-label="Fermer les détails">×</button>
+            <div class="product-modal-layout">
+              <section class="product-modal-gallery" aria-label="Photos du produit">
+                <div class="product-modal-main-image">
+                  <button id="product-image-previous" class="gallery-arrow" type="button" aria-label="Photo précédente">‹</button>
+                  <img id="product-modal-image" alt="">
+                  <span id="product-modal-no-image" hidden>Pas de photo disponible</span>
+                  <button id="product-image-next" class="gallery-arrow" type="button" aria-label="Photo suivante">›</button>
+                </div>
+                <div id="product-modal-thumbnails" class="product-modal-thumbnails"></div>
+              </section>
+              <section class="product-modal-information">
+                <span id="product-modal-category" class="product-category"></span>
+                <h2 id="product-modal-name"></h2>
+                <p id="product-modal-unit" class="product-modal-muted"></p>
+                <p id="product-modal-price" class="product-modal-price"></p>
+                <p id="product-modal-stock" class="product-modal-muted"></p>
+                <p id="product-modal-description" class="product-modal-description"></p>
+                <button id="product-modal-add" class="btn product-modal-add" type="button">Ajouter au panier</button>
+              </section>
+            </div>
+          </div>
+        </dialog>
         {% elif page == 'cart' %}
         <header class="page-intro">
           <p class="eyebrow">Votre selection</p>
@@ -106,21 +124,21 @@
           <p id="store-message" class="feedback-message" role="status" aria-live="polite"></p>
           <div id="cart-items"></div>
           <div class="cart-total"><span>Total estime</span><strong id="cart-total">0 TL</strong></div>
-          <button id="checkout-button" class="btn" type="button" disabled>Continuer la commande <span aria-hidden="true">→</span></button>
-          <p class="cart-footnote">Le stock est confirme au moment de la commande.</p>
-        </section>
-        {% else %}
-        <header class="page-intro">
-          <p class="eyebrow">Votre espace client</p>
-          <h1>Mes commandes</h1>
-          <p>Retrouvez le statut et le détail de vos achats.</p>
-        </header>
-        <section id="my-orders" class="card orders-section">
-          <div class="section-heading">
-            <div><p class="eyebrow">Votre espace client</p><h2>Mes commandes</h2></div>
-            <span class="catalogue-note">Suivez vos achats precedents</span>
-          </div>
-          <div id="orders-list" class="orders-list">Chargement de vos commandes...</div>
+          <form id="checkout-form" class="checkout-form">
+            <h3>Informations de livraison</h3>
+            <label for="customer-name">Nom complet *</label>
+            <input id="customer-name" name="customer_name" type="text" autocomplete="name" required>
+            <label for="customer-phone">Numéro de téléphone / WhatsApp *</label>
+            <input id="customer-phone" name="customer_phone" type="tel" autocomplete="tel" required>
+            <label for="customer-address">Adresse ou quartier de livraison *</label>
+            <input id="customer-address" name="delivery_address" type="text" autocomplete="street-address" required>
+            <label for="customer-notes">Notes (facultatif)</label>
+            <textarea id="customer-notes" name="notes"></textarea>
+            <div id="checkout-msg" class="feedback-message" role="status" aria-live="polite"></div>
+            <a id="checkout-whatsapp-link" class="btn" href="#" target="_blank" rel="noopener" hidden>Ouvrir WhatsApp pour envoyer la commande</a>
+            <a id="checkout-receipt-link" class="btn btn-outline" href="#" hidden>Voir mon reçu</a>
+            <button id="checkout-button" type="submit" class="btn" disabled>Commander via WhatsApp</button>
+          </form>
         </section>
         {% endif %}
       </main>
@@ -133,47 +151,18 @@
   {% if page == 'catalogue' %}
   <button id="cart-floating-button" class="cart-floating-button" type="button">Voir mon panier (0 article)</button>
   {% endif %}
-  <dialog id="checkout-dialog">
-    <form id="checkout-form" class="card checkout-form">
-      <h2>Informations de livraison</h2>
-      <label>Nom complet</label>
-      <input id="customer-name" required>
-      <label>Telephone</label>
-      <input id="customer-phone" required>
-      <label>Adresse</label>
-      <input id="customer-address" required>
-      <label>Notes</label>
-      <textarea id="customer-notes"></textarea>
-      <div id="checkout-msg" class="feedback-message" role="status" aria-live="polite"></div>
-      <a id="checkout-whatsapp-link" class="btn" href="#" target="_blank" rel="noopener" hidden>Ouvrir WhatsApp pour envoyer la commande</a>
-      <a id="checkout-receipt-link" class="btn btn-outline" href="#" hidden>Voir mon reçu</a>
-      <button type="submit" class="btn">Valider la commande</button>
-    </form>
-  </dialog>
   <script>
-    const currentPage = document.body.classList.contains('page-cart')
-      ? 'cart'
-      : document.body.classList.contains('page-orders')
-        ? 'orders'
-        : 'catalogue';
-    const token = localStorage.getItem('client_token');
-    let user = {};
-    try {
-      user = JSON.parse(localStorage.getItem('client_user') || '{}');
-    } catch (error) {
-      user = {};
-    }
     let cart = JSON.parse(localStorage.getItem('cart') || '[]');
     let allProducts = [];
     let messageTimeout;
+    let activeDetailProduct = null;
+    let activeDetailImageIndex = 0;
     const productCategories = [
       { key: 'cereale', label: 'Céréale' },
       { key: 'huile', label: 'Huile' },
       { key: 'legume', label: 'Légume' },
       { key: 'autres', label: 'Autres' }
     ];
-
-    document.body.classList.toggle('theme-client', Boolean(token && user.role === 'client'));
 
     function escapeHtml(value) {
       const span = document.createElement('span');
@@ -217,39 +206,16 @@
     }
 
     function saveCart() {
-      localStorage.setItem('cart', JSON.stringify(cart));
-      renderCart();
-    }
-
-    function renderAccount() {
-      const actions = document.getElementById('account-actions');
-      if (token && user.role === 'client') {
-        actions.innerHTML = `
-          <span class="account-name">Bonjour, ${escapeHtml(user.full_name)}</span>
-          <button class="btn btn-outline" onclick="logout()">Deconnexion</button>`;
-        document.getElementById('orders-nav-link').hidden = false;
-        document.getElementById('sidebar-help').hidden = true;
-        document.getElementById('sidebar-account-card').innerHTML = `
-          <span class="account-avatar">${escapeHtml((user.full_name || 'C').charAt(0).toUpperCase())}</span>
-          <div><strong>${escapeHtml(user.full_name || 'Client')}</strong><small>Compte client</small></div>`;
-        if (document.getElementById('orders-list')) loadMyOrders();
-      } else {
-        actions.innerHTML = `<a class="btn" href="/connexion" style="text-decoration:none;">Se connecter</a>`;
-        if (currentPage === 'orders') {
-          document.getElementById('orders-list').innerHTML = `
-            <div class="empty-state">
-              <p>Connectez-vous pour consulter vos commandes.</p>
-              <a class="btn" href="/connexion" style="display:inline-block;margin-top:14px;text-decoration:none;">Se connecter</a>
-            </div>`;
-        }
+      try {
+        localStorage.setItem('cart', JSON.stringify(cart));
+      } catch (error) {
+        console.error('Impossible de sauvegarder le panier dans ce navigateur.', error);
+        showStoreMessage('Le navigateur n’a pas pu enregistrer votre panier.', 'error');
+        renderCart();
+        return false;
       }
-    }
-
-    function logout() {
-      sessionStorage.setItem('account_notice', 'Déconnexion réussie.');
-      localStorage.removeItem('client_token');
-      localStorage.removeItem('client_user');
-      window.location.reload();
+      renderCart();
+      return true;
     }
 
     async function loadProducts() {
@@ -269,9 +235,11 @@
         }
         if (grid) applyProductFilters();
         renderCart();
+        return true;
       } catch (error) {
         if (grid) grid.innerHTML = '<p class="empty-state">La boutique est temporairement indisponible.</p>';
         showStoreMessage(error.message, 'error');
+        return false;
       } finally {
         hideSplash();
       }
@@ -304,7 +272,7 @@
         return;
       }
       const productsHtml = visibleProducts.map(product => `
-        <article class="product-card">
+        <article class="product-card" data-product-id="${Number(product.id)}" tabindex="0" aria-label="Voir les détails de ${escapeHtml(product.name)}">
           <div class="product-image ${product.image_url ? '' : 'no-image'}">
             ${product.image_url ? `<img src="${escapeHtml(product.image_url)}" alt="${escapeHtml(product.name)}" onerror="if (this.parentElement) this.parentElement.classList.add('no-image'); this.remove()">` : ''}
           </div>
@@ -314,7 +282,7 @@
             <p>${escapeHtml(product.unit)}</p>
             <strong>${Number(product.price).toLocaleString()} <small>TL</small></strong>
           </div>
-          <button class="btn product-add-button" onclick="addToCart(${Number(product.id)})" ${product.stock_quantity <= 0 ? 'disabled' : ''}>
+          <button class="btn product-add-button" type="button" data-add-product-id="${Number(product.id)}" ${product.stock_quantity <= 0 ? 'disabled' : ''}>
             ${product.stock_quantity <= 0 ? 'Produit soldé' : 'Ajouter au panier'}
           </button>
         </article>
@@ -340,6 +308,113 @@
         </section>`;
     }
 
+    function productImages(product) {
+      if (Array.isArray(product.images) && product.images.length) return product.images.slice(0, 5);
+      return product.image_url ? [product.image_url] : [];
+    }
+
+    function renderProductGallery() {
+      if (!activeDetailProduct) return;
+      const images = productImages(activeDetailProduct);
+      const image = document.getElementById('product-modal-image');
+      const noImage = document.getElementById('product-modal-no-image');
+      const thumbnailContainer = document.getElementById('product-modal-thumbnails');
+      const hasImages = images.length > 0;
+      image.hidden = !hasImages;
+      noImage.hidden = hasImages;
+      if (hasImages) {
+        activeDetailImageIndex = Math.min(activeDetailImageIndex, images.length - 1);
+        image.src = images[activeDetailImageIndex];
+        image.alt = `${activeDetailProduct.name} — photo ${activeDetailImageIndex + 1} sur ${images.length}`;
+        thumbnailContainer.innerHTML = images.map((src, index) => `
+          <button class="product-modal-thumbnail ${index === activeDetailImageIndex ? 'active' : ''}" type="button" data-image-index="${index}" aria-label="Afficher la photo ${index + 1}" aria-pressed="${index === activeDetailImageIndex}">
+            <img src="${escapeHtml(src)}" alt="" loading="lazy">
+          </button>
+        `).join('');
+      } else {
+        image.removeAttribute('src');
+        image.alt = '';
+        thumbnailContainer.replaceChildren();
+      }
+      document.getElementById('product-image-previous').disabled = images.length < 2;
+      document.getElementById('product-image-next').disabled = images.length < 2;
+    }
+
+    function openProductDetails(productId) {
+      const product = allProducts.find(item => Number(item.id) === Number(productId));
+      const dialog = document.getElementById('product-detail-dialog');
+      if (!product || !dialog) return;
+      activeDetailProduct = product;
+      activeDetailImageIndex = 0;
+      document.getElementById('product-modal-category').textContent = product.category || 'Produit';
+      document.getElementById('product-modal-name').textContent = product.name || '';
+      document.getElementById('product-modal-unit').textContent = product.unit || '';
+      document.getElementById('product-modal-price').textContent = `${Number(product.price).toLocaleString()} TL`;
+      document.getElementById('product-modal-stock').textContent = Number(product.stock_quantity) > 0
+        ? `En stock : ${product.stock_quantity}`
+        : 'Produit soldé';
+      document.getElementById('product-modal-description').textContent = product.description || 'Aucune description disponible.';
+      const addButton = document.getElementById('product-modal-add');
+      addButton.disabled = Number(product.stock_quantity) <= 0;
+      addButton.textContent = Number(product.stock_quantity) <= 0 ? 'Produit soldé' : 'Ajouter au panier';
+      renderProductGallery();
+      if (!dialog.open) dialog.showModal();
+    }
+
+    const productGrid = document.getElementById('products-grid');
+    if (productGrid) {
+      productGrid.addEventListener('click', event => {
+        const addButton = event.target.closest('[data-add-product-id]');
+        if (addButton) {
+          event.stopPropagation();
+          addToCart(Number(addButton.dataset.addProductId));
+          return;
+        }
+        if (event.target.closest('button, a, input, select')) return;
+        const card = event.target.closest('.product-card');
+        if (card) openProductDetails(Number(card.dataset.productId));
+      });
+      productGrid.addEventListener('keydown', event => {
+        if (event.target !== event.currentTarget && !event.target.matches('.product-card')) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const card = event.target.closest('.product-card');
+        if (!card) return;
+        event.preventDefault();
+        openProductDetails(Number(card.dataset.productId));
+      });
+    }
+
+    const productDialog = document.getElementById('product-detail-dialog');
+    if (productDialog) {
+      document.getElementById('product-modal-close').addEventListener('click', () => productDialog.close());
+      productDialog.addEventListener('click', event => {
+        if (event.target === productDialog) productDialog.close();
+      });
+      document.getElementById('product-modal-thumbnails').addEventListener('click', event => {
+        const thumbnail = event.target.closest('[data-image-index]');
+        if (!thumbnail) return;
+        activeDetailImageIndex = Number(thumbnail.dataset.imageIndex);
+        renderProductGallery();
+      });
+      document.getElementById('product-image-previous').addEventListener('click', () => {
+        const images = activeDetailProduct ? productImages(activeDetailProduct) : [];
+        if (images.length < 2) return;
+        activeDetailImageIndex = (activeDetailImageIndex + images.length - 1) % images.length;
+        renderProductGallery();
+      });
+      document.getElementById('product-image-next').addEventListener('click', () => {
+        const images = activeDetailProduct ? productImages(activeDetailProduct) : [];
+        if (images.length < 2) return;
+        activeDetailImageIndex = (activeDetailImageIndex + 1) % images.length;
+        renderProductGallery();
+      });
+      document.getElementById('product-modal-add').addEventListener('click', () => {
+        if (!activeDetailProduct) return;
+        addToCart(Number(activeDetailProduct.id));
+        productDialog.close();
+      });
+    }
+
     if (document.getElementById('product-search')) {
       document.getElementById('product-search').addEventListener('input', applyProductFilters);
       document.getElementById('category-filter').addEventListener('click', event => {
@@ -355,64 +430,28 @@
       document.getElementById('sort-filter').addEventListener('change', applyProductFilters);
     }
 
-    async function loadMyOrders() {
-      const box = document.getElementById('orders-list');
-      try {
-        const res = await fetch('/api/my/orders', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Impossible de charger vos commandes.');
-        if (!data.length) {
-          box.innerHTML = '<p class="empty-state">Vous n’avez pas encore passe de commande.</p>';
-          return;
-        }
-        const labels = {
-          en_attente: 'En attente',
-          confirmee: 'Confirmee',
-          en_livraison: 'En livraison',
-          livree: 'Livree',
-          annulee: 'Annulee'
-        };
-        box.innerHTML = data.map(order => `
-          <article class="order-row">
-            <div>
-              <strong>${escapeHtml(order.order_code)}</strong>
-              <span class="order-date">${new Date(order.created_at).toLocaleDateString('fr-FR')}</span>
-            </div>
-            <span class="order-status">${escapeHtml(labels[order.status] || order.status)}</span>
-            <strong>${Number(order.total_amount).toLocaleString()} TL</strong>
-            <a class="btn btn-outline" href="/commande/${encodeURIComponent(order.order_code)}">Voir le detail</a>
-          </article>
-        `).join('');
-      } catch (error) {
-        box.innerHTML = `<p class="feedback-message error">${escapeHtml(error.message)}</p>`;
-      }
-    }
-
     function addToCart(productId) {
       const product = allProducts.find(item => Number(item.id) === Number(productId));
-      if (!product) return;
-      const existing = cart.find(item => item.product_id === productId);
-      const quantity = existing ? existing.quantity + 1 : 1;
-      if (quantity > product.stock_quantity) {
-        showStoreMessage(`Stock insuffisant pour ${product.name}.`, 'error');
-        return;
-      }
+      if (!product) return false;
+      const existing = cart.find(item => Number(item.product_id) === Number(productId));
       if (existing) {
-        existing.quantity = quantity;
-        existing.image_url = product.image_url || existing.image_url;
-      } else {
-        cart.push({
-          product_id: productId,
-          name: product.name,
-          price: Number(product.price),
-          image_url: product.image_url || '',
-          quantity: 1
-        });
+        showAccountToast('Produit déjà ajouté. Consultez votre panier.');
+        return false;
       }
-      saveCart();
-      showStoreMessage(`${product.name} ajoute au panier.`, 'success');
+      if (Number(product.stock_quantity) < 1) {
+        showStoreMessage(`Stock insuffisant pour ${product.name}.`, 'error');
+        return false;
+      }
+      cart.push({
+        product_id: Number(product.id),
+        name: product.name,
+        price: Number(product.price),
+        image_url: product.image_url || '',
+        quantity: 1
+      });
+      if (!saveCart()) return false;
+      showAccountToast(`${product.name} ajouté au panier.`);
+      return true;
     }
 
     function changeQuantity(productId, delta) {
@@ -466,20 +505,11 @@
       window.location.href = '/panier';
     });
 
-    const checkoutButton = document.getElementById('checkout-button');
-    if (checkoutButton) checkoutButton.addEventListener('click', () => {
-      if (!token) {
-        window.location.href = '/connexion';
-        return;
-      }
-      document.getElementById('customer-name').value = user.full_name || '';
-      document.getElementById('customer-phone').value = user.phone || '';
-      document.getElementById('customer-address').value = user.address || '';
-      document.getElementById('checkout-dialog').showModal();
-    });
-
-    document.getElementById('checkout-form').addEventListener('submit', async (event) => {
+    const checkoutForm = document.getElementById('checkout-form');
+    if (checkoutForm) checkoutForm.addEventListener('submit', async (event) => {
       event.preventDefault();
+      const submitButton = checkoutForm.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
       const msg = document.getElementById('checkout-msg');
       const whatsappLink = document.getElementById('checkout-whatsapp-link');
       const receiptLink = document.getElementById('checkout-receipt-link');
@@ -498,7 +528,7 @@
         const notes = document.getElementById('customer-notes').value;
         const res = await fetch('/api/orders', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             items: orderItems.map(item => ({ product_id: item.product_id, quantity: item.quantity })),
             customer_name: customerName,
@@ -511,7 +541,7 @@
         if (!res.ok) throw new Error(data.error || 'Commande impossible.');
         const orderUrl = `${window.location.origin}/commande/${encodeURIComponent(data.order.order_code)}`;
         const message = [
-          'Bonjour, une nouvelle commande a été passée.',
+          'Bonjour, je souhaite commander.',
           `Commande : ${data.order.order_code}`,
           `Suivi de la commande : ${orderUrl}`,
           `Client : ${customerName}`,
@@ -532,12 +562,17 @@
           receiptLink.href = orderUrl;
           receiptLink.hidden = false;
         }
-        localStorage.removeItem('cart');
         cart = [];
-        document.querySelector('#checkout-form button[type="submit"]').disabled = true;
+        try {
+          localStorage.removeItem('cart');
+        } catch (error) {
+          console.error('Impossible de vider le panier enregistré après la commande.', error);
+          showStoreMessage('Commande enregistrée, mais le panier enregistré par le navigateur n’a pas pu être vidé.', 'error');
+        }
+        renderCart();
         msg.textContent = whatsappOpened
-          ? 'Commande confirmée. WhatsApp est ouvert avec le message prérempli : vous pouvez l’envoyer.'
-          : 'Commande confirmée. Ouvrez WhatsApp avec le lien ci-dessous pour envoyer le message.';
+          ? 'Commande enregistrée. WhatsApp est ouvert avec le message prérempli : vous pouvez l’envoyer.'
+          : 'Commande enregistrée. Ouvrez WhatsApp avec le lien ci-dessous pour envoyer le message.';
         msg.className = 'feedback-message success';
         if (whatsappOpened) {
           window.setTimeout(() => {
@@ -546,20 +581,14 @@
         }
       } catch (error) {
         if (whatsappWindow && !whatsappWindow.closed) whatsappWindow.close();
-        document.querySelector('#checkout-form button[type="submit"]').disabled = false;
+        submitButton.disabled = false;
         msg.textContent = error.message;
         msg.className = 'feedback-message error';
       }
     });
 
-    renderAccount();
-    const accountNotice = sessionStorage.getItem('account_notice');
-    if (accountNotice) {
-      sessionStorage.removeItem('account_notice');
-      showAccountToast(accountNotice);
-    }
     renderCart();
-    if (currentPage === 'catalogue' || currentPage === 'cart') loadProducts();
+    loadProducts();
   </script>
 </body>
 </html>

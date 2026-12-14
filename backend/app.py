@@ -3,13 +3,14 @@ import random
 import datetime
 import base64
 import binascii
+import json
 from functools import wraps
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import jwt
-from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.security import check_password_hash
 from werkzeug.exceptions import RequestEntityTooLarge
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, request, jsonify, redirect, render_template
 from flask_cors import CORS
 from dotenv import load_dotenv
 
@@ -76,15 +77,6 @@ def admin_required(f):
         return f(*args, **kwargs)
     return decorated
 
-def client_required(f):
-    @wraps(f)
-    @token_required
-    def decorated(*args, **kwargs):
-        if request.user_role != "client":
-            return jsonify({"error": "Accès réservé aux clients."}), 403
-        return f(*args, **kwargs)
-    return decorated
-
 # --- ROUTES DES PAGES HTML (SÉPARATION CLIENT / VENDEUR) ---
 @app.route("/")
 def page_boutique():
@@ -96,11 +88,11 @@ def page_panier():
 
 @app.route("/mes-commandes")
 def page_mes_commandes():
-    return render_template("boutique.html", page="orders")
+    return redirect("/")
 
 @app.route("/connexion")
-def page_client_login():
-    return render_template("login.html")
+def page_legacy_login():
+    return redirect("/")
 
 @app.route("/commande/<string:order_code>")
 def page_commande(order_code):
@@ -117,62 +109,15 @@ def page_admin():
 # --- AUTHENTIFICATION ---
 @app.route("/api/register", methods=["POST"])
 def register():
-    data = get_json_object()
-    full_name = (data.get("full_name") or "").strip()
-    email = (data.get("email") or "").strip().lower()
-    password = data.get("password") or ""
-    phone = (data.get("phone") or "").strip()
-    address = data.get("address", "")
-
-    if not all([full_name, email, password, phone]):
-        return jsonify({"error": "Tous les champs obligatoires doivent être remplis."}), 400
-    if len(full_name) > 120 or len(email) > 254 or len(phone) > 30:
-        return jsonify({"error": "Une ou plusieurs informations sont trop longues."}), 400
-    if len(password) < 8:
-        return jsonify({"error": "Le mot de passe doit contenir au moins 8 caracteres."}), 400
-    if "@" not in email or "." not in email:
-        return jsonify({"error": "Adresse email invalide."}), 400
-
-    hashed_pw = generate_password_hash(password)
-
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute(
-            """
-            INSERT INTO users (full_name, email, password_hash, phone, address, role)
-            VALUES (%s, %s, %s, %s, %s, 'client')
-            RETURNING id, full_name, email, role;
-            """,
-            (full_name, email, hashed_pw, phone, address)
-        )
-        new_user = cur.fetchone()
-        conn.commit()
-        cur.close()
-        conn.close()
-        return jsonify({"message": "Compte créé avec succès !", "user": new_user}), 201
-    except psycopg2.errors.UniqueViolation:
-        if "conn" in locals():
-            conn.rollback()
-            conn.close()
-        return jsonify({"error": "Cet email est déjà utilisé."}), 409
-    except Exception as e:
-        if "conn" in locals():
-            conn.rollback()
-            conn.close()
-        app.logger.exception("Erreur lors de l'inscription")
-        return jsonify({"error": "Impossible de creer le compte pour le moment."}), 500
+    return jsonify({"error": "La création de comptes clients est désactivée."}), 403
 
 @app.route("/api/login", methods=["POST"])
 def login():
     data = get_json_object()
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
-    portal = data.get("portal")
     if not email or not password:
         return jsonify({"error": "Email et mot de passe requis."}), 400
-    if portal not in ("client", "admin", "auto"):
-        return jsonify({"error": "Portail de connexion invalide."}), 400
 
     try:
         conn = get_db_connection()
@@ -188,13 +133,8 @@ def login():
     if not user or not check_password_hash(user["password_hash"], password):
         return jsonify({"error": "Email ou mot de passe incorrect."}), 401
 
-    if portal == "admin" and user["role"] != "admin":
-        return jsonify({"error": "Accès refusé."}), 403
-    if portal == "client" and user["role"] != "client":
-        message = "Veuillez utiliser votre accès vendeur privé." if user["role"] == "admin" else "Accès refusé."
-        return jsonify({"error": message}), 403
-    if portal == "auto" and user["role"] not in ("admin", "client"):
-        return jsonify({"error": "Accès refusé."}), 403
+    if user["role"] != "admin":
+        return jsonify({"error": "Seul un compte administrateur peut se connecter."}), 403
 
     token = jwt.encode(
         {
@@ -225,6 +165,20 @@ def get_products():
     cur = conn.cursor()
     cur.execute("SELECT * FROM products WHERE is_active = TRUE ORDER BY created_at DESC;")
     products = cur.fetchall()
+    for product in products:
+        stored_images = product.get("extra_images")
+        if isinstance(stored_images, str):
+            try:
+                stored_images = json.loads(stored_images)
+            except json.JSONDecodeError:
+                stored_images = []
+        if not isinstance(stored_images, list):
+            stored_images = []
+        images = [image for image in stored_images if isinstance(image, str) and image][:5]
+        if not images and product.get("image_url"):
+            images = [product["image_url"]]
+        product["images"] = images
+        product.pop("extra_images", None)
     cur.close()
     conn.close()
     return jsonify(products), 200
@@ -233,7 +187,9 @@ def get_products():
 @admin_required
 def add_product():
     data = request.form if request.mimetype == "multipart/form-data" else get_json_object()
-    image_file = request.files.get("image")
+    image_files = request.files.getlist("images")
+    if not image_files:
+        image_files = request.files.getlist("image")
     required = ("name", "category", "price", "stock_quantity")
     if any(field not in data for field in required):
         return jsonify({"error": "Nom, catégorie, prix et stock sont obligatoires."}), 400
@@ -252,25 +208,47 @@ def add_product():
     if price < 0 or stock_quantity < 0 or low_stock_threshold < 0:
         return jsonify({"error": "Informations produit invalides."}), 400
     image_url = data.get("image_url", "") or ""
-    if not isinstance(image_url, str):
-        return jsonify({"error": "Le format de l’image est invalide."}), 400
-    if image_file and image_file.filename:
-        image_data = image_file.read()
-        if len(image_data) > MAX_IMAGE_SIZE:
-            return jsonify({"error": "L’image dépasse la limite de 4,5 Mo."}), 413
-        image_mime_type = get_image_mime_type(image_data)
-        if not image_mime_type:
-            return jsonify({"error": "Choisissez une image JPG, PNG, WEBP ou GIF valide."}), 400
-        image_url = f"data:{image_mime_type};base64,{base64.b64encode(image_data).decode('ascii')}"
-    elif image_url.startswith("data:"):
+    images = data.get("images")
+    if isinstance(images, str):
         try:
-            data_url_header, encoded_image = image_url.split(",", 1)
-            image_mime_type, encoding = data_url_header[5:].split(";", 1)
-            image_data = base64.b64decode(encoded_image, validate=True)
-        except (ValueError, binascii.Error):
-            return jsonify({"error": "L’image encodée n’est pas une Data URL valide."}), 400
-        if encoding != "base64" or get_image_mime_type(image_data) != image_mime_type:
-            return jsonify({"error": "La Data URL ne contient pas une image valide."}), 400
+            images = json.loads(images)
+        except json.JSONDecodeError:
+            return jsonify({"error": "La liste des images doit être un tableau JSON valide."}), 400
+    if image_files:
+        image_files = [image_file for image_file in image_files if image_file.filename]
+        if len(image_files) > 5:
+            return jsonify({"error": "Vous pouvez envoyer 5 photos maximum par produit."}), 400
+        images = []
+        for image_file in image_files:
+            image_data = image_file.read()
+            if len(image_data) > MAX_IMAGE_SIZE:
+                return jsonify({"error": "Une image dépasse la limite de 4,5 Mo."}), 413
+            image_mime_type = get_image_mime_type(image_data)
+            if not image_mime_type:
+                return jsonify({"error": "Chaque fichier doit être une image JPG, PNG, WEBP ou GIF valide."}), 400
+            images.append(f"data:{image_mime_type};base64,{base64.b64encode(image_data).decode('ascii')}")
+    elif images is None:
+        images = [image_url] if isinstance(image_url, str) and image_url else []
+    if not isinstance(images, list) or not 1 <= len(images) <= 5:
+        return jsonify({"error": "Sélectionnez entre 1 et 5 photos pour le produit."}), 400
+    for image in images:
+        if not isinstance(image, str) or not image:
+            return jsonify({"error": "Le format d’une image est invalide."}), 400
+        if image.startswith("data:"):
+            try:
+                data_url_header, encoded_image = image.split(",", 1)
+                image_mime_type, encoding = data_url_header[5:].split(";", 1)
+                image_data = base64.b64decode(encoded_image, validate=True)
+            except (ValueError, binascii.Error):
+                return jsonify({"error": "Une image encodée n’est pas une Data URL valide."}), 400
+            if (
+                encoding != "base64"
+                or get_image_mime_type(image_data) != image_mime_type
+                or len(image_data) > MAX_IMAGE_SIZE
+            ):
+                return jsonify({"error": "Une Data URL ne contient pas une image valide ou dépasse la taille maximale."}), 400
+    image_url = images[0]
+    extra_images = json.dumps(images)
 
     conn = None
     cur = None
@@ -280,20 +258,20 @@ def add_product():
         if image_url.startswith("data:image/"):
             cur.execute(
                 """
-                SELECT data_type
+                SELECT column_name, data_type
                 FROM information_schema.columns
                 WHERE table_schema = current_schema()
                   AND table_name = 'products'
-                  AND column_name = 'image_url';
+                  AND column_name IN ('image_url', 'extra_images');
                 """
             )
-            image_column = cur.fetchone()
-            if not image_column or image_column["data_type"] != "text":
-                raise ValueError("La colonne products.image_url doit être de type TEXT dans Neon.")
+            image_columns = {column["column_name"]: column["data_type"] for column in cur.fetchall()}
+            if image_columns.get("image_url") != "text" or image_columns.get("extra_images") != "text":
+                raise ValueError("Les colonnes products.image_url et products.extra_images doivent être de type TEXT dans Neon.")
         cur.execute(
             """
-            INSERT INTO products (name, description, category, unit, price, stock_quantity, low_stock_threshold, image_url)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO products (name, description, category, unit, price, stock_quantity, low_stock_threshold, image_url, extra_images)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING *;
             """,
             (
@@ -304,7 +282,8 @@ def add_product():
                 price,
                 stock_quantity,
                 low_stock_threshold,
-                image_url
+                image_url,
+                extra_images
             )
         )
         new_product = cur.fetchone()
@@ -337,6 +316,11 @@ def update_product(product_id):
     required = ("name", "category", "unit", "price", "stock_quantity")
     if any(field not in data for field in required):
         return jsonify({"error": "Toutes les informations du produit sont requises."}), 400
+    product_name = data["name"]
+    if not isinstance(product_name, str) or not product_name.strip():
+        return jsonify({"error": "Le nom du produit est invalide."}), 400
+    if data["category"] not in ("Céréale", "Huile", "Légume", "Autres"):
+        return jsonify({"error": "Catégorie invalide."}), 400
     try:
         price = float(data["price"])
         stock_quantity = int(data["stock_quantity"])
@@ -344,16 +328,60 @@ def update_product(product_id):
         return jsonify({"error": "Prix ou stock invalide."}), 400
     if price < 0 or stock_quantity < 0:
         return jsonify({"error": "Prix et stock doivent etre positifs."}), 400
+    images = data.get("images")
+    image_url = None
+    extra_images = None
+    if images is not None:
+        if isinstance(images, str):
+            try:
+                images = json.loads(images)
+            except json.JSONDecodeError:
+                return jsonify({"error": "La liste des images doit être un tableau JSON valide."}), 400
+        if not isinstance(images, list) or not 1 <= len(images) <= 5:
+            return jsonify({"error": "Sélectionnez entre 1 et 5 photos pour le produit."}), 400
+        for image in images:
+            if not isinstance(image, str) or not image:
+                return jsonify({"error": "Le format d’une image est invalide."}), 400
+            if image.startswith("data:"):
+                try:
+                    data_url_header, encoded_image = image.split(",", 1)
+                    image_mime_type, encoding = data_url_header[5:].split(";", 1)
+                    image_data = base64.b64decode(encoded_image, validate=True)
+                except (ValueError, binascii.Error):
+                    return jsonify({"error": "Une image encodée n’est pas une Data URL valide."}), 400
+                if (
+                    encoding != "base64"
+                    or get_image_mime_type(image_data) != image_mime_type
+                    or len(image_data) > MAX_IMAGE_SIZE
+                ):
+                    return jsonify({"error": "Une Data URL ne contient pas une image valide ou dépasse la taille maximale."}), 400
+        image_url = images[0]
+        extra_images = json.dumps(images)
+
+    description = data.get("description") if "description" in data else None
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
         """
         UPDATE products
-        SET name = %s, category = %s, unit = %s, price = %s, stock_quantity = %s, image_url = %s
+        SET name = %s, category = %s, unit = %s, price = %s, stock_quantity = %s,
+            description = COALESCE(%s, description),
+            image_url = COALESCE(%s, image_url),
+            extra_images = COALESCE(%s, extra_images)
         WHERE id = %s
         RETURNING *;
         """,
-        (data["name"].strip(), data["category"], data["unit"], price, stock_quantity, data.get("image_url", ""), product_id)
+        (
+            product_name.strip(),
+            data["category"],
+            data["unit"],
+            price,
+            stock_quantity,
+            description,
+            image_url,
+            extra_images,
+            product_id
+        )
     )
     updated = cur.fetchone()
     conn.commit()
@@ -406,19 +434,19 @@ def delete_product(product_id):
             except Exception:
                 app.logger.exception("Impossible de fermer la connexion après la suppression du produit.")
 
-# --- ROUTES COMMANDES CLIENT ---
+# --- ROUTES DE COMMANDE ---
 @app.route("/api/orders", methods=["POST"])
-@client_required
 def create_order():
     data = get_json_object()
     items = data.get("items", [])
+    if not isinstance(items, list):
+        return jsonify({"error": "Format du panier invalide."}), 400
     if not items:
         return jsonify({"error": "Le panier est vide."}), 400
     required_customer = ("customer_name", "customer_phone", "delivery_address")
-    if any(not str(data.get(field, "")).strip() for field in required_customer):
+    customer_details = {field: str(data.get(field) or "").strip() for field in required_customer}
+    if any(not customer_details[field] for field in required_customer):
         return jsonify({"error": "Nom, telephone et adresse sont obligatoires."}), 400
-    if not isinstance(items, list):
-        return jsonify({"error": "Format du panier invalide."}), 400
 
     order_code = f"CMD-{random.randint(1000, 9999)}"
     conn = get_db_connection()
@@ -427,6 +455,7 @@ def create_order():
     try:
         total_amount = 0
         validated_items = []
+        requested_quantities = {}
 
         for item in items:
             if not isinstance(item, dict):
@@ -441,11 +470,33 @@ def create_order():
             if quantity <= 0:
                 conn.rollback()
                 return jsonify({"error": "La quantite doit etre superieure a zero."}), 400
-            cur.execute("SELECT id, name, price, stock_quantity FROM products WHERE id = %s AND is_active = TRUE FOR UPDATE;", (product_id,))
+            requested_quantities[product_id] = requested_quantities.get(product_id, 0) + quantity
+
+        for product_id, quantity in sorted(requested_quantities.items()):
+            cur.execute(
+                "SELECT id, name, price, stock_quantity FROM products WHERE id = %s AND is_active = TRUE FOR UPDATE;",
+                (product_id,)
+            )
             product = cur.fetchone()
-            if not product or product["stock_quantity"] < quantity:
+            if not product:
                 conn.rollback()
-                return jsonify({"error": f"Stock insuffisant pour {product['name'] if product else 'un produit'}."}), 400
+                return jsonify({"error": "Un produit de la commande n’est plus disponible."}), 400
+            cur.execute(
+                """
+                SELECT COALESCE(SUM(oi.quantity), 0) AS reserved_quantity
+                FROM order_items oi
+                JOIN orders o ON o.id = oi.order_id
+                WHERE oi.product_id = %s
+                  AND o.status = 'en_attente'
+                  AND o.stock_deducted = FALSE;
+                """,
+                (product_id,)
+            )
+            reserved_quantity = cur.fetchone()["reserved_quantity"]
+            available_quantity = int(product["stock_quantity"]) - int(reserved_quantity)
+            if available_quantity < quantity:
+                conn.rollback()
+                return jsonify({"error": f"Stock insuffisant pour {product['name']}."}), 400
 
             line_total = float(product["price"]) * quantity
             total_amount += line_total
@@ -453,11 +504,18 @@ def create_order():
 
         cur.execute(
             """
-            INSERT INTO orders (order_code, user_id, customer_name, customer_phone, delivery_address, notes, total_amount)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO orders (order_code, user_id, customer_name, customer_phone, delivery_address, notes, total_amount, stock_deducted)
+            VALUES (%s, NULL, %s, %s, %s, %s, %s, FALSE)
             RETURNING id, order_code, total_amount, created_at;
             """,
-            (order_code, request.user_id, data["customer_name"], data["customer_phone"], data["delivery_address"], data.get("notes", ""), total_amount)
+            (
+                order_code,
+                customer_details["customer_name"],
+                customer_details["customer_phone"],
+                customer_details["delivery_address"],
+                data.get("notes", ""),
+                total_amount
+            )
         )
         order = cur.fetchone()
 
@@ -466,7 +524,6 @@ def create_order():
                 "INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price) VALUES (%s, %s, %s, %s, %s);",
                 (order["id"], prod_id, prod_name, qty, unit_price)
             )
-            cur.execute("UPDATE products SET stock_quantity = stock_quantity - %s WHERE id = %s;", (qty, prod_id))
 
         conn.commit()
     except Exception as e:
@@ -476,30 +533,6 @@ def create_order():
         cur.close()
         conn.close()
     return jsonify({"message": "Commande enregistrée !", "order": order}), 201
-
-@app.route("/api/my/orders", methods=["GET"])
-@client_required
-def get_my_orders():
-    conn = get_db_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT id, order_code, status, total_amount, created_at
-            FROM orders
-            WHERE user_id = %s
-            ORDER BY created_at DESC;
-            """,
-            (request.user_id,)
-        )
-        orders = cur.fetchall()
-        cur.close()
-        return jsonify(orders), 200
-    except Exception:
-        app.logger.exception("Erreur lors du chargement des commandes du client")
-        return jsonify({"error": "Impossible de charger vos commandes pour le moment."}), 500
-    finally:
-        conn.close()
 
 @app.route("/api/orders/<string:order_code>", methods=["GET"])
 def get_order_by_code(order_code):
@@ -536,6 +569,21 @@ def get_admin_dashboard():
 
     cur.execute("SELECT * FROM orders ORDER BY created_at DESC;")
     all_orders = cur.fetchall()
+    order_items_by_order = {order["id"]: [] for order in all_orders}
+    if order_items_by_order:
+        cur.execute(
+            """
+            SELECT order_id, product_name, quantity, unit_price
+            FROM order_items
+            WHERE order_id = ANY(%s)
+            ORDER BY order_id, product_name;
+            """,
+            (list(order_items_by_order),)
+        )
+        for item in cur.fetchall():
+            order_items_by_order[item["order_id"]].append(item)
+    for order in all_orders:
+        order["items"] = order_items_by_order[order["id"]]
 
     cur.close()
     conn.close()
@@ -554,14 +602,99 @@ def update_order_status(order_id):
     new_status = data.get("status")
     if new_status not in allowed_statuses:
         return jsonify({"error": "Statut de commande invalide."}), 400
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("UPDATE orders SET status = %s WHERE id = %s RETURNING *;", (new_status, order_id))
-    updated = cur.fetchone()
-    conn.commit()
-    cur.close()
-    conn.close()
-    return jsonify(updated), 200
+    conn = None
+    cur = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE;", (order_id,))
+        order = cur.fetchone()
+        if not order:
+            conn.rollback()
+            return jsonify({"error": "Commande introuvable."}), 404
+
+        should_deduct_stock = new_status in {"confirmee", "en_livraison", "livree"}
+        already_deducted = bool(order["stock_deducted"])
+        if should_deduct_stock != already_deducted:
+            cur.execute(
+                """
+                SELECT product_id, SUM(quantity) AS quantity
+                FROM order_items
+                WHERE order_id = %s AND product_id IS NOT NULL
+                GROUP BY product_id
+                ORDER BY product_id;
+                """,
+                (order_id,)
+            )
+            order_items = cur.fetchall()
+            for item in order_items:
+                product_id = item["product_id"]
+                quantity = int(item["quantity"])
+                cur.execute(
+                    "SELECT id, name, stock_quantity FROM products WHERE id = %s FOR UPDATE;",
+                    (product_id,)
+                )
+                product = cur.fetchone()
+                if not product:
+                    conn.rollback()
+                    return jsonify({"error": "Un produit de cette commande est introuvable; le stock n’a pas été modifié."}), 409
+
+                if should_deduct_stock:
+                    cur.execute(
+                        """
+                        SELECT COALESCE(SUM(oi.quantity), 0) AS reserved_quantity
+                        FROM order_items oi
+                        JOIN orders o ON o.id = oi.order_id
+                        WHERE oi.product_id = %s
+                          AND o.status = 'en_attente'
+                          AND o.stock_deducted = FALSE
+                          AND o.id <> %s;
+                        """,
+                        (product_id, order_id)
+                    )
+                    reserved_quantity = int(cur.fetchone()["reserved_quantity"])
+                    available_quantity = int(product["stock_quantity"]) - reserved_quantity
+                    if available_quantity < quantity:
+                        conn.rollback()
+                        return jsonify({
+                            "error": f"Stock insuffisant pour confirmer {product['name']} : {available_quantity} disponible(s), {quantity} requis."
+                        }), 409
+                    cur.execute(
+                        "UPDATE products SET stock_quantity = stock_quantity - %s WHERE id = %s;",
+                        (quantity, product_id)
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE products SET stock_quantity = stock_quantity + %s WHERE id = %s;",
+                        (quantity, product_id)
+                    )
+
+        cur.execute(
+            "UPDATE orders SET status = %s, stock_deducted = %s WHERE id = %s RETURNING *;",
+            (new_status, should_deduct_stock, order_id)
+        )
+        updated = cur.fetchone()
+        conn.commit()
+        return jsonify(updated), 200
+    except Exception as error:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                app.logger.exception("Impossible d’annuler la mise à jour du statut de commande.")
+        app.logger.exception("Erreur lors de la mise à jour du statut de commande")
+        return jsonify({"error": str(error)}), 500
+    finally:
+        if cur:
+            try:
+                cur.close()
+            except Exception:
+                app.logger.exception("Impossible de fermer le curseur après la mise à jour du statut.")
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                app.logger.exception("Impossible de fermer la connexion après la mise à jour du statut.")
 
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
