@@ -148,7 +148,18 @@
   <button id="cart-floating-button" class="cart-floating-button" type="button">Voir mon panier (0 article)</button>
   {% endif %}
   <script>
-    let cart = JSON.parse(localStorage.getItem('cart') || '[]');
+    function loadSavedCart() {
+      try {
+        const savedCart = window.localStorage.getItem('cart');
+        const parsedCart = savedCart ? JSON.parse(savedCart) : [];
+        return Array.isArray(parsedCart) ? parsedCart : [];
+      } catch (error) {
+        console.warn('Le panier sera conservé uniquement pendant cette visite.', error);
+        return [];
+      }
+    }
+
+    let cart = loadSavedCart();
     let allProducts = [];
     let messageTimeout;
     let activeDetailProduct = null;
@@ -203,12 +214,9 @@
 
     function saveCart() {
       try {
-        localStorage.setItem('cart', JSON.stringify(cart));
+        window.localStorage.setItem('cart', JSON.stringify(cart));
       } catch (error) {
-        console.error('Impossible de sauvegarder le panier dans ce navigateur.', error);
-        showStoreMessage('Le navigateur n’a pas pu enregistrer votre panier.', 'error');
-        renderCart();
-        return false;
+        console.warn('Le panier sera conservé uniquement pendant cette visite.', error);
       }
       renderCart();
       return true;
@@ -611,10 +619,9 @@
         orderCreated = true;
         cart = [];
         try {
-          localStorage.removeItem('cart');
+          window.localStorage.removeItem('cart');
         } catch (error) {
-          console.error('Impossible de vider le panier enregistré après la commande.', error);
-          showStoreMessage('Commande enregistrée, mais le panier enregistré par le navigateur n’a pas pu être vidé.', 'error');
+          console.warn('Impossible de supprimer le panier local après la commande.', error);
         }
         renderCart();
         msg.textContent = 'Commande enregistrée. WhatsApp va s’ouvrir avec le message prérempli. Vous pouvez aussi utiliser le lien manuel ci-dessous.';
