@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="/static/css/admin.css">
   <style>
     #images-preview { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+    .image-preview-entry { display: grid; justify-items: center; gap: 4px; max-width: 115px; }
+    .image-preview-size { color: var(--muted); font-size: 10px; text-align: center; overflow-wrap: anywhere; }
+    .image-preview-size.error { color: var(--danger); }
     .image-preview-item { position: relative; width: 64px; height: 64px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: #f7f9fc; }
     .image-preview-item img { width: 100%; height: 100%; object-fit: cover; }
     .image-preview-remove { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; padding: 0; color: #fff; border: 0; border-radius: 50%; background: #bd4652; font-size: 15px; line-height: 20px; cursor: pointer; }
@@ -112,8 +115,8 @@
             </div>
             <div>
               <label for="p-img">Images du produit (jusqu'à 5 photos)</label>
-              <input type="file" id="p-img" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
-              <small class="image-upload-help">JPG, PNG, WEBP ou GIF — compression automatique, moins de 120 Ko par photo.</small>
+              <input type="file" id="p-img" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple>
+              <small class="image-upload-help">JPG, PNG ou WEBP — JPEG, 800 px maximum, qualité 0,72. Poids optimisé affiché sous chaque photo.</small>
               <div id="images-preview" aria-live="polite"></div>
             </div>
           </div>
@@ -201,6 +204,10 @@
     const token = localStorage.getItem('admin_token');
     let products = [];
     let selectedProductImages = [];
+    const MAX_PRODUCT_IMAGES = 5;
+    const MAX_IMAGE_BASE64_CHARS = 250 * 1024;
+    const MAX_TOTAL_IMAGE_BASE64_CHARS = 1000000;
+    const TARGET_IMAGE_BASE64_CHARS = 175000;
     let activeEditProduct = null;
     let activeEditImageIndex = 0;
     let selectedEditImages = [];
@@ -251,6 +258,8 @@
       const preview = document.getElementById('images-preview');
       preview.replaceChildren();
       selectedProductImages.forEach((selection, index) => {
+        const entry = document.createElement('div');
+        entry.className = 'image-preview-entry';
         const item = document.createElement('div');
         item.className = 'image-preview-item';
         const image = document.createElement('img');
@@ -263,22 +272,54 @@
         removeButton.setAttribute('aria-label', `Retirer ${selection.file.name}`);
         removeButton.textContent = '×';
         item.append(image, removeButton);
-        preview.append(item);
+        const size = document.createElement('small');
+        size.className = `image-preview-size${selection.error ? ' error' : ''}`;
+        if (selection.error) {
+          size.textContent = `Photo ${index + 1} : ${selection.error}`;
+        } else if (selection.dataUrl) {
+          size.textContent = `Photo ${index + 1} : ${Math.ceil(selection.dataUrl.length / 1024)} Ko ✓`;
+        } else {
+          size.textContent = `Photo ${index + 1} : compression...`;
+        }
+        entry.append(item, size);
+        preview.append(entry);
       });
     }
 
-    document.getElementById('p-img').addEventListener('change', (event) => {
+    document.getElementById('p-img').addEventListener('change', async (event) => {
       const files = Array.from(event.target.files || []);
-      const availableSlots = 5 - selectedProductImages.length;
+      const supportedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+      const supportedFiles = files.filter(file =>
+        supportedTypes.has(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
+      );
+      if (supportedFiles.length !== files.length) {
+        setAdminMessage('Seuls les formats JPG, PNG et WEBP sont acceptés.', 'error');
+      }
+      const availableSlots = MAX_PRODUCT_IMAGES - selectedProductImages.length;
       if (files.length > availableSlots) {
         window.alert('5 photos maximum au total. Seules les premières photos sélectionnées, jusqu’à la limite, seront conservées.');
       }
-      selectedProductImages.push(...files.slice(0, availableSlots).map(file => ({
+      const newSelections = supportedFiles.slice(0, availableSlots).map(file => ({
         file,
-        previewUrl: URL.createObjectURL(file)
-      })));
+        previewUrl: URL.createObjectURL(file),
+        dataUrl: null,
+        error: ''
+      }));
+      selectedProductImages.push(...newSelections);
       event.target.value = '';
       renderImagesPreview();
+      for (const selection of newSelections) {
+        try {
+          const compressedImage = await compressProductImage(selection.file);
+          selection.dataUrl = await readBlobAsDataURL(compressedImage);
+          if (selection.dataUrl.length > MAX_IMAGE_BASE64_CHARS) {
+            throw new Error('dépasse 250 Ko après compression');
+          }
+        } catch (error) {
+          selection.error = error.message;
+        }
+        renderImagesPreview();
+      }
     });
 
     document.getElementById('images-preview').addEventListener('click', (event) => {
@@ -319,12 +360,12 @@
         throw new Error('Le fichier sélectionné ne contient pas une image valide.');
       }
 
-      const scale = Math.min(1, 700 / image.naturalWidth, 700 / image.naturalHeight);
+      const scale = Math.min(1, 800 / image.naturalWidth, 800 / image.naturalHeight);
       let width = Math.max(1, Math.round(image.naturalWidth * scale));
       let height = Math.max(1, Math.round(image.naturalHeight * scale));
       const canvas = document.createElement('canvas');
 
-      for (let attempt = 0; attempt < 16; attempt += 1) {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
         canvas.width = width;
         canvas.height = height;
         const context = canvas.getContext('2d');
@@ -337,16 +378,17 @@
           canvas.toBlob(
             result => result ? resolve(result) : reject(new Error('Impossible de compresser l’image.')),
             'image/jpeg',
-            0.7
+            0.72
           );
         });
-        if (blob.size < 120 * 1024) return blob;
-        if (Math.max(width, height) <= 64) break;
-        width = Math.max(1, Math.floor(width * 0.8));
-        height = Math.max(1, Math.floor(height * 0.8));
+        const encodedLength = Math.ceil(blob.size / 3) * 4 + 'data:image/jpeg;base64,'.length;
+        if (encodedLength < TARGET_IMAGE_BASE64_CHARS) return blob;
+        if (Math.max(width, height) <= 32) break;
+        width = Math.max(1, Math.floor(width * 0.85));
+        height = Math.max(1, Math.floor(height * 0.85));
       }
 
-      throw new Error('Une image ne peut pas être compressée sous 120 Ko.');
+      throw new Error('impossible de respecter la limite de poids après compression');
     }
 
     if (token && user.role === 'admin') {
@@ -690,8 +732,18 @@
     // AJOUTER UN PRODUIT
     document.getElementById('add-product-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (selectedProductImages.length < 1 || selectedProductImages.length > 5) {
+      if (selectedProductImages.length < 1 || selectedProductImages.length > MAX_PRODUCT_IMAGES) {
         setAdminMessage('Sélectionnez entre 1 et 5 photos pour le produit.', 'error');
+        return;
+      }
+      const unfinishedImage = selectedProductImages.find(selection => !selection.dataUrl);
+      if (unfinishedImage) {
+        setAdminMessage(unfinishedImage.error || 'Attendez la fin de la compression des photos avant de continuer.', 'error');
+        return;
+      }
+      const totalEncodedSize = selectedProductImages.reduce((total, selection) => total + selection.dataUrl.length, 0);
+      if (totalEncodedSize > MAX_TOTAL_IMAGE_BASE64_CHARS) {
+        setAdminMessage('Le poids total des photos compressées dépasse 1 Mo.', 'error');
         return;
       }
       const payload = {
@@ -700,13 +752,9 @@
         unit: document.getElementById('p-unit').value,
         price: Number(document.getElementById('p-price').value),
         stock_quantity: Number(document.getElementById('p-stock').value),
-        images: []
+        images: selectedProductImages.map(selection => selection.dataUrl)
       };
       try {
-        for (const selection of selectedProductImages) {
-          const compressedImage = await compressProductImage(selection.file);
-          payload.images.push(await readBlobAsDataURL(compressedImage));
-        }
         const res = await fetch('/api/products', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },

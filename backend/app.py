@@ -255,10 +255,18 @@ def add_product():
         images = [image_url] if isinstance(image_url, str) and image_url else []
     if not isinstance(images, list) or not 1 <= len(images) <= 5:
         return jsonify({"error": "Sélectionnez entre 1 et 5 photos pour le produit."}), 400
+    total_encoded_size = sum(
+        len(image) for image in images
+        if isinstance(image, str) and image.startswith("data:")
+    )
+    if total_encoded_size > 1_000_000:
+        return jsonify({"error": "Le poids total des images compressées dépasse 1 Mo."}), 413
     for image in images:
         if not isinstance(image, str) or not image:
             return jsonify({"error": "Le format d’une image est invalide."}), 400
         if image.startswith("data:"):
+            if len(image) > 350_000:
+                return jsonify({"error": "Image trop volumineuse après compression"}), 413
             try:
                 data_url_header, encoded_image = image.split(",", 1)
                 image_mime_type, encoding = data_url_header[5:].split(";", 1)

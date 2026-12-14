@@ -207,7 +207,7 @@
 
     function hideSplash() {
       const splash = document.getElementById('splash-screen');
-      if (!splash) return;
+      if (!splash || splash.classList.contains('is-hidden')) return;
       splash.classList.add('is-hidden');
       window.setTimeout(() => splash.remove(), 450);
     }
@@ -640,6 +640,7 @@
     });
 
     renderCart();
+    window.setTimeout(hideSplash, 3000);
     fetch('/api/ping', { cache: 'no-store' }).catch(() => {});
     loadProducts();
   </script>
