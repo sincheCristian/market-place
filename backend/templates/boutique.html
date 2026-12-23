@@ -609,7 +609,7 @@
           `Total : ${Number(data.order.total_amount).toLocaleString('fr-FR')} TL`,
           notes ? `Notes : ${notes}` : ''
         ].filter(Boolean).join('\n');
-        const whatsappUrl = `https://wa.me/905072629860?text=${encodeURIComponent(message)}`;
+        const whatsappUrl = `https://wa.me/9053173407032?text=${encodeURIComponent(message)}`;
         whatsappLink.href = whatsappUrl;
         whatsappLink.textContent = `Ouvrir WhatsApp manuellement — commande ${data.order.order_code}`;
         whatsappLink.hidden = false;
